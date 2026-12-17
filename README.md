@@ -13,7 +13,7 @@
 | `/ping` | 探活，返回 `I am still alive.` |
 | `/tracker <包名>` | 抓取 [tracker.debian.org](https://tracker.debian.org) 页面，列出 stable / testing / unstable 等各发行版版本 |
 | `/pkg <包名>` | 从 [UDD](https://udd.debian.org/) 镜像查询版本（可关闭） |
-| `/bug <编号>` | 查询 [Debian BTS](https://bugs.debian.org) 缺陷标题与链接 |
+| `/bug <编号>` | 查询 [Debian BTS](https://bugs.debian.org) 缺陷标题、包名、严重度、标签、状态与链接 |
 
 除命令外，配置 `DISCOURSE_URL` 后 bot 会**定时轮询 Discourse 论坛**，把新主题的标题和链接推送到 `NOTIFY_CHAT_ID`（主动出站轮询，不需要域名/入站端口）。
 
@@ -185,6 +185,35 @@ Telegram 提供两种收消息的方式：
 - 免费或低价的容器平台。
 
 代价只有一个：同一个 token 同时只能有一个 polling 进程，否则会报 `409 Conflict`。
+
+## 为什么 `/bug` 单独设置 User-Agent？
+
+`bugs.debian.org` 前面有一层 Varnish 反爬（2026-12 实测）：
+
+- **它目前用的不是 Anubis**：被拦时返回的是它自己的 Varnish PoW 挑战页
+  （`/.internal/challenge.html`，`pow_challenge` cookie + `pow_nonce`），
+  或者直接 `429` + `Reason: Abusive scraper`，都不是 Anubis 那种 403 `/.within.website/` 页面。
+- **按 UA 分流**：带 `Mozilla/5.0 …` 等浏览器标记的 UA 会被拉去解 PoW；不带浏览器标记的 UA 正常放行。
+- **按异常流量限流**：实测单个 IP 几百次正常请求仍返回 200，不会因为"请求多了"就 403；
+  真正触发拦截的是 UA 伪装成浏览器、或大量 404/400 之类的扫站行为（触发后整条 IP 会被 429 一段时间）。
+
+所以 `robobo/services/bts.py` 里：
+
+1. 请求 `/bug` 一律用 `BTS_USER_AGENT = USER_AGENT + " (no-JS)"`，**绝不**伪装成浏览器；
+   按 Anubis 的判定优先级，声明不支持 JS 的客户端会被直接放行，以后 BTS 真换上 Anubis 也不会被拦。
+2. 直接请求 `/cgi-bin/bugreport.cgi?bug=<id>`，省掉 `/<id>` 的那次 302（robots.txt 也只显式放行这个路径）。
+3. 万一还是拿到挑战页（200 但内容是要执行 JS 的页面），识别出来按抓取失败处理，
+   回复"暂时连不上"，而不是把挑战页 HTML 当标题发出去。
+
+排查现场问题时，先确认部署机出口 IP 没被整条限流：
+
+```bash
+curl -sS -m 10 -A 'robobo/0.2 no-JS probe' -D - -o /dev/null \
+  'https://bugs.debian.org/cgi-bin/bugreport.cgi?bug=1102132' | head -5
+```
+
+如果是 `429`（正文里带 `Reason: …` 和 `Client IP`），说明该 IP 已被临时封禁，需要等它过期，
+或者换掉 `TELEGRAM_PROXY`；如果是 `302` 到 `challenge.html`，说明 UA 被识别成浏览器。
 
 ## 项目结构
 

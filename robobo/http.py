@@ -38,15 +38,20 @@ async def fetch_text(
     client: httpx.AsyncClient,
     url: str,
     *,
+    headers: dict[str, str] | None = None,
     attempts: int = 3,
     backoff: float = 0.5,
 ) -> str:
-    """GET 一个页面并返回文本，对网络错误和 5xx/429 做指数退避重试。"""
+    """GET 一个页面并返回文本，对网络错误和 5xx/429 做指数退避重试。
+
+    ``headers`` 会覆盖客户端默认头（例如某些站点要单独指定 UA）。
+    """
     last_error = "unknown error"
 
     for attempt in range(attempts):
         try:
-            response = await client.get(url)
+            # 没有额外头时保持原样的单参数调用，假的 client 不必支持 headers 关键字
+            response = await (client.get(url, headers=headers) if headers else client.get(url))
         except httpx.HTTPError as exc:
             last_error = f"{type(exc).__name__}: {exc}"
         else:

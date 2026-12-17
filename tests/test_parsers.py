@@ -127,3 +127,56 @@ def test_parse_bug_page_without_any_title() -> None:
     info = parse_bug_page("<html><body></body></html>", bug_id="7")
 
     assert info.title == "Bug #7"
+
+
+def test_parse_bug_page_keeps_title_after_the_bug_number() -> None:
+    info = parse_bug_page(
+        "<html><body><h1>Debian Bug report logs - \n"
+        '<a href="mailto:1102132@bugs.debian.org">#1102132</a><br>\n'
+        "ITP: anubis -- Weigh the soul of incoming HTTP requests</h1></body></html>",
+        bug_id="1102132",
+    )
+
+    assert info.title == "ITP: anubis -- Weigh the soul of incoming HTTP requests"
+
+
+def test_parse_bug_page_reads_status_fields() -> None:
+    markup = """
+    <html><body>
+      <h1>Debian Bug report logs - <a href="mailto:1060001@bugs.debian.org">#1060001</a><br>
+      libgcc-s1: DEP17</h1>
+      <div class="pkginfo">
+        <p>Package: <a class="submitter" href="pkgreport.cgi?package=libgcc-s1">libgcc-s1</a>;</p>
+      </div>
+      <div class="buginfo">
+        <p>Severity: important</p>
+        <p>Tags: patch, wontfix</p>
+        <p>Found in version gcc-13/13.2.0-8</p>
+        <p>Fixed in version gcc-13/13.2.0-10</p>
+        <p><strong>Done:</strong> Matthias Klose &lt;doko@debian.org&gt;</p>
+        <p>Bug is archived. No further changes may be made.<p>
+      </div>
+    </body></html>
+    """
+
+    info = parse_bug_page(markup, bug_id="1060001")
+
+    assert info.package == "libgcc-s1"
+    assert info.severity == "important"
+    assert info.tags == ("patch", "wontfix")
+    assert "已归档" in info.status
+    assert "Fixed in gcc-13/13.2.0-10" in info.status
+
+
+def test_parse_bug_page_open_bug_has_no_done() -> None:
+    markup = """
+    <html><body>
+    <h1>Debian Bug report logs - <a href="mailto:1099999@bugs.debian.org">#1099999</a><br>
+    dh-elpa: review</h1>
+    <div class="buginfo"><p>Severity: normal</p></div></body></html>
+    """
+
+    info = parse_bug_page(markup, bug_id="1099999")
+
+    assert info.status == "Open"
+    assert info.tags == ()

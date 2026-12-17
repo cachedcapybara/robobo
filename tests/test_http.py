@@ -7,7 +7,7 @@ import asyncio
 import httpx
 import pytest
 
-from robobo.http import fetch_text_conditional
+from robobo.http import fetch_text, fetch_text_conditional
 
 
 class FakeResponse:
@@ -107,5 +107,17 @@ def test_network_error_is_retried() -> None:
 
         assert text == "ok"
         assert client.calls == 2
+
+    asyncio.run(run())
+
+
+def test_fetch_text_forwards_extra_headers() -> None:
+    async def run() -> None:
+        client = FakeClient([FakeResponse("ok")])
+
+        text = await fetch_text(client, "https://example.test", headers={"User-Agent": "bot"})
+
+        assert text == "ok"
+        assert client.calls == [("https://example.test", {"User-Agent": "bot"})]
 
     asyncio.run(run())
