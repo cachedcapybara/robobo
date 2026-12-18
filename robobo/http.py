@@ -20,6 +20,18 @@ RETRY_STATUS: Final = frozenset({429, 500, 502, 503, 504})
 class FetchError(RuntimeError):
     """抓取失败（网络错误、超时或服务端错误）。"""
 
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        detail: str = "",
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        # 给日志用的附加线索（对端 IP、服务端自述原因等），不含正文
+        self.detail = detail
+
 
 class NotFound(FetchError):
     """目标页面返回 404。"""
@@ -49,6 +61,7 @@ async def fetch_text(
     last_error = "unknown error"
 
     for attempt in range(attempts):
+        response: httpx.Response | None = None
         try:
             # 没有额外头时保持原样的单参数调用，假的 client 不必支持 headers 关键字
             response = await (client.get(url, headers=headers) if headers else client.get(url))
@@ -59,14 +72,22 @@ async def fetch_text(
                 raise NotFound(url)
             if response.status_code not in RETRY_STATUS:
                 if response.is_error:
-                    raise FetchError(f"{url} 返回 HTTP {response.status_code}")
+                    raise FetchError(
+                        f"{url} 返回 HTTP {response.status_code}",
+                        status_code=response.status_code,
+                        detail=_response_detail(response),
+                    )
                 return response.text
             last_error = f"HTTP {response.status_code}"
 
         if attempt + 1 < attempts:
             await asyncio.sleep(backoff * (2**attempt))
 
-    raise FetchError(f"{url} 请求失败（{last_error}）")
+    raise FetchError(
+        f"{url} 请求失败（{last_error}）",
+        status_code=response.status_code if response is not None else None,
+        detail=_response_detail(response),
+    )
 
 
 async def fetch_text_conditional(
@@ -109,6 +130,37 @@ async def fetch_text_conditional(
             await asyncio.sleep(backoff * (2**attempt))
 
     raise FetchError(f"{url} 请求失败（{last_error}）")
+
+
+def _response_detail(response: httpx.Response | None) -> str:
+    """拼一段给日志看的线索：对端 IP + 服务端自述的拦截原因。"""
+    if response is None:
+        return ""
+
+    parts: list[str] = []
+
+    extensions = getattr(response, "extensions", None) or {}
+    network_stream = extensions.get("network_stream")
+    peer = None
+    if network_stream is not None:
+        getter = getattr(network_stream, "get_extra_info", None)
+        if callable(getter):
+            try:
+                peer = getter("server_addr")
+            except Exception:  # pragma: no cover - 只求诊断，不因取不到而失败
+                peer = None
+    if peer:
+        host = peer[0]
+        port = peer[1] if len(peer) > 1 else ""
+        parts.append(f"对端 {host}" + (f":{port}" if port else ""))
+
+    body = (getattr(response, "text", "") or "")[:2000]
+    for line in body.splitlines():
+        line = line.strip()
+        if line.startswith(("Reason:", "Client IP:", "User-Agent:")):
+            parts.append(line)
+
+    return "；".join(parts)
 
 
 def _response_etag(response: httpx.Response) -> str | None:

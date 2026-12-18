@@ -43,9 +43,12 @@ class BugInfo:
 
 
 async def fetch_bug(client: httpx.AsyncClient, bug_id: str) -> BugInfo:
-    markup = await fetch_text(client, BUG_URL.format(bug_id=bug_id), headers=BTS_HEADERS)
+    url = BUG_URL.format(bug_id=bug_id)
+    markup = await fetch_text(client, url, headers=BTS_HEADERS)
     if is_challenge_page(markup):
-        raise FetchError(f"bugs.debian.org 返回了 JS 挑战页（UA: {BTS_USER_AGENT}）")
+        raise FetchError(
+            f"{url} 被反爬中间件拦截：返回的是需要执行 JS 的挑战页（UA: {BTS_USER_AGENT}）"
+        )
     return parse_bug_page(markup, bug_id=bug_id)
 
 
