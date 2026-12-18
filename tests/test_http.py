@@ -160,3 +160,18 @@ def test_fetch_error_reports_peer_address() -> None:
         assert "对端 198.51.100.9:8443" in excinfo.value.detail
 
     asyncio.run(run())
+
+
+def test_error_diagnostic_combines_status_host_and_detail() -> None:
+    async def run() -> None:
+        client = FakeClient([FakeResponse("Reason: Abusive scraper 1\n", 429)])
+
+        with pytest.raises(FetchError) as excinfo:
+            await fetch_text(client, "https://bugs.debian.org/x", attempts=1)
+
+        line = excinfo.value.diagnostic()
+        assert "HTTP 429" in line
+        assert "host=bugs.debian.org" in line
+        assert "Reason: Abusive scraper 1" in line
+
+    asyncio.run(run())

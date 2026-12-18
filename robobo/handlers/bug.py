@@ -39,7 +39,7 @@ async def bug_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await reply_html(message, "好像木有这个 bug")
         return
     except FetchError as exc:
-        log.warning("BTS lookup failed for #%s: %s", raw, exc)
+        log.warning("BTS lookup failed for #%s: %s | %s", raw, exc, exc.diagnostic())
         await reply_html(
             message,
             "bugs.debian.org 暂时连不上（可能是它的反爬/限流拦了请求），稍后再试～",
